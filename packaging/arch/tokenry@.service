@@ -1,0 +1,74 @@
+[Unit]
+Description=tokenry: the token gate for %i
+Documentation=file:/usr/share/doc/tokenry/README.md
+
+# The socket, not the network: this service binds nothing and reaches nothing.
+# Requires=, so starting the service starts the socket, and nginx cannot race
+# it at boot -- a connection that arrives first waits in the backlog.
+Requires=tokenry@%i.socket
+After=tokenry@%i.socket
+
+[Service]
+Type=exec
+# The one argument is the configuration. It names the token prefix and the
+# token file; both header names are fixed in the binary, so they cannot be
+# mismatched between nginx and this.
+ExecStart=/usr/bin/tokenry /etc/tokenry/%i.conf
+
+# A dead gate must come back, and anything it cannot answer is a 500 rather
+# than a pass in the meantime. The start limit is systemd's default, so a
+# configuration this cannot read stops it rather than looping.
+Restart=always
+RestartSec=1
+
+# DynamicUser and not a sysusers entry. A package pins a uid when something
+# outside it names one: a cifs mount's uid= option, a config file's group.
+# Nothing here does. The only thing this service owns is its state directory,
+# which systemd chowns to whatever uid it allocated, so there is nothing for a
+# stable uid to be stable against.
+DynamicUser=yes
+
+# Per instance, which is what a uid per instance requires: StateDirectory= is
+# chowned recursively at every start, so a shared /var/lib/tokenry would be
+# taken from one instance by the next one to start. systemd leaves the parent
+# root-owned and gives this instance the leaf, so one instance's process cannot
+# read another's token file.
+StateDirectory=tokenry/%i
+StateDirectoryMode=0700
+UMask=0077
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# A minimal /dev, which still carries the /dev/urandom the tokens come from.
+PrivateDevices=yes
+# The only socket is the one systemd passed, and it is a pathname AF_UNIX
+# socket, which a network namespace does not touch. So this process runs in an
+# empty one: nothing it does needs a network and nothing should let it try.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+# Rust, and no jit anywhere in it -- unlike the node service beside this one,
+# which has to leave this off.
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# No [Install] section: the socket is what is enabled and this unit is started
+# by it. `systemctl enable tokenry@<instance>.socket` is the whole of it.

@@ -1,0 +1,11 @@
+# /etc/tokenry/<instance>.conf -- ini, one per protected service.
+
+# What issued tokens start with, and checked on every verify -- so changing it
+# invalidates every token issued under the old one.
+token_prefix = docs_
+
+# The token file: a section a user, a line a grant. Read once at startup, so a
+# line deleted here revokes only after `systemctl restart tokenry@<instance>`.
+# An issue rewrites it whole, so comments, blank lines and order do not survive
+# one -- nor does an edit made while the instance runs.
+token_file = /var/lib/tokenry/docs/tokens

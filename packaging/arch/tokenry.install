@@ -1,0 +1,39 @@
+# The configuration is named after the instance, so this package ships an
+# example and not a file.
+
+post_install() {
+    cat <<'MESSAGE'
+==> One instance per protected service. For an instance called <name>:
+
+      install -m 0644 /usr/share/doc/tokenry/tokenry.conf.example \
+          /etc/tokenry/<name>.conf
+      # edit token_prefix, and token_file to /var/lib/tokenry/<name>/tokens
+      systemctl enable --now tokenry@<name>.socket
+
+==> There is no cli. The first token is issued over the socket, through the
+    certificate-gated location in the vhost; listing is `cat` on the token
+    file.
+
+==> REVOKING TAKES A RESTART. The file is read once at startup, so deleting a
+    line under that user's section does nothing until:
+
+      systemctl restart tokenry@<name>
+
+    An issue rewrites the file whole from memory, so an edit made while the
+    instance runs is lost. Stop it, edit, start it.
+
+==> The socket is owned by root:http, mode 0660. A proxy that is not Arch's
+    nginx needs a drop-in with its own SocketGroup=.
+
+==> The vhost in /usr/share/doc/tokenry/nginx.conf.example overwrites
+    X-Tokenry-User with the certificate's CN in the issuing location. Without
+    that, the client names the user the token is for and mints one for anyone.
+    On a verify the client's own header is correct: the token proves it.
+MESSAGE
+}
+
+post_upgrade() {
+    # Restarting is the deployment's call; nothing here migrates a file.
+    echo "==> Running instances keep the old binary until they are restarted:"
+    echo "    systemctl restart 'tokenry@*.service'"
+}

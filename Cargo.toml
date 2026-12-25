@@ -1,0 +1,31 @@
+[package]
+name = "tokenry"
+version = "0.1.0"
+edition = "2021"
+description = "A forward-auth backend that checks tokens, and the endpoint that issues them"
+license = "MIT"
+
+[dependencies]
+# The http framing, and nothing above it: no router, no runtime. It serves one
+# proxy over a unix socket, so a blocking server is the whole requirement, and
+# Server::from_listener takes the descriptor systemd passed.
+tiny_http = "0.12"
+
+# The digest, and the one encoding the program uses: both the token body and
+# the stored digest are unpadded base64url, so there is one encoding and one
+# crate doing it -- unpadded because a trailing `=` in a key would be the `=`
+# the line format splits on. Randomness is /dev/urandom through std::fs and the
+# parser is a dozen lines in main.rs; neither is worth a crate, an encoder is.
+#
+# default-features = false on sha2 drops the object-identifier tables, which
+# are for crates that put a digest in an ASN.1 structure. This one puts it in a
+# text file. One crate fewer.
+sha2 = { version = "0.11", default-features = false, features = ["alloc"] }
+base64 = "0.23"
+
+# The `key = value` parser for both files and the request body, so none of that
+# is written here. No normal dependencies of its own. Always Ini::new_cs() and
+# never Ini::new(): the latter mimics Python and lowercases every key, which
+# would silently stop every token whose digest carries an uppercase letter from
+# verifying. There is a test that pins it.
+configparser = "3.3.1"

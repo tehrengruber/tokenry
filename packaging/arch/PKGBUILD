@@ -1,0 +1,121 @@
+# Maintainer: Till Ehrengruber
+#
+# tokenry: an nginx auth_request backend that checks tokens, and the one
+# endpoint that issues them. Two routes over one socket, GET /verify and
+# POST /tokens; there is no cli, because the store is a text file that `cat`
+# lists and an editor revokes from, a restart making the revocation live.
+#
+# Built from the repository this directory is part of, which carries the crate
+# and its packaging together: the unit names the binary's one argument and the
+# example config names the two keys the binary parses, so neither is versioned
+# separately from the code that reads them. $_crate below is the repository
+# root, two levels up -- and the PKGBUILD being down here rather than at that
+# root is what keeps makepkg's $srcdir out of the crate's own src/.
+#
+# DynamicUser and not a sysusers entry. A package pins a uid when something
+# outside it names one -- a cifs mount's uid=, a config file's group. Nothing
+# here does: the only thing the service owns is its own StateDirectory, which
+# systemd chowns to whatever uid it allocated, per instance.
+pkgname=tokenry
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="An nginx auth_request backend that checks tokens, and the endpoint that issues them"
+# A compiled binary, so not any.
+arch=('x86_64')
+license=('MIT')
+
+# Four crates go in -- tiny_http, sha2, base64 and configparser -- and nothing
+# links outside libc: randomness is /dev/urandom through std::fs and the store
+# is a text file. So no sqlite and no openssl here.
+depends=('gcc-libs' 'glibc')
+makedepends=('cargo')
+# Not a hard dependency only because the group can come from elsewhere: the
+# socket is SocketGroup=http, so without that group no instance starts at all.
+# The example vhost is nginx's, but the service answers any proxy that can ask
+# an auth subrequest.
+optdepends=('nginx: provides the http group, without which no instance starts, and the proxy the example vhost is written for')
+install="$pkgname.install"
+
+# The repository root: Cargo.toml and src/ are there, this file is in
+# packaging/arch.
+_crate="$startdir/../.."
+
+# The four files beside this one, versioned with it. They are local, so makepkg
+# symlinks each into $srcdir under its basename; SKIP for each, as makepkg
+# requires one entry per source. The crate itself is not listed -- it is not
+# fetched, it is the tree this is in.
+source=("$pkgname@.socket"
+        "$pkgname@.service"
+        "$pkgname.conf.example"
+        "nginx.conf.example")
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
+
+prepare() {
+  cd "$_crate"
+  # Up front, so a crate the lockfile names and the mirror does not have fails
+  # here rather than after everything else has compiled.
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
+}
+
+build() {
+  cd "$_crate"
+
+  # The one thing two files could disagree about: Cargo.toml's version is the
+  # crate's and pkgver is what pacman reports. A bump of one and not the other
+  # is found here rather than by someone comparing the two in a bug report.
+  local crate_version
+  crate_version=$(sed -n '0,/^version = /s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+  if [ "$crate_version" != "$pkgver" ]; then
+    echo "ERROR: Cargo.toml says ${crate_version:-nothing}, pkgver says $pkgver." >&2
+    echo "       Bump both." >&2
+    return 1
+  fi
+
+  # Out of the work tree, so a build leaves nothing in the repository and
+  # makepkg -e reuses what is in $srcdir.
+  export CARGO_TARGET_DIR="$srcdir/target"
+  export RUSTUP_TOOLCHAIN=stable
+  # --locked, because Cargo.lock is committed and a build that resolved
+  # something else is not the build that was tested.
+  cargo build --release --locked
+}
+
+check() {
+  cd "$_crate"
+  export CARGO_TARGET_DIR="$srcdir/target"
+  export RUSTUP_TOOLCHAIN=stable
+  # The build-time check: a round trip, a revoked line, an issue with no user
+  # header, a colon in the CN, and that the stored value is never the token. A
+  # regression in any of them is a gate that passes something it should not, so
+  # it fails here rather than at the first request.
+  cargo test --release --locked
+}
+
+package() {
+  cd "$srcdir"
+
+  install -Dm755 "$srcdir/target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
+
+  # The socket is what gets enabled; the service is started by it.
+  install -Dm644 "$pkgname@.socket" \
+      "$pkgdir/usr/lib/systemd/system/$pkgname@.socket"
+  install -Dm644 "$pkgname@.service" \
+      "$pkgdir/usr/lib/systemd/system/$pkgname@.service"
+
+  # No tmpfiles.d and no sysusers.d, unlike the packages beside this one:
+  # StateDirectory= makes /var/lib/tokenry/<instance> and the socket unit's
+  # DirectoryMode= makes /run/tokenry, each at the moment it is needed and each
+  # owned by the uid that will use it. A tmpfiles line would have to name an
+  # account that does not exist until the unit starts.
+
+  # The directory, empty: the configuration is per instance and named after it,
+  # so this package ships the example and not the file.
+  install -dm755 "$pkgdir/etc/$pkgname"
+
+  install -Dm644 "$pkgname.conf.example" \
+      "$pkgdir/usr/share/doc/$pkgname/$pkgname.conf.example"
+  install -Dm644 nginx.conf.example \
+      "$pkgdir/usr/share/doc/$pkgname/nginx.conf.example"
+  install -Dm644 "$_crate/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 "$_crate/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

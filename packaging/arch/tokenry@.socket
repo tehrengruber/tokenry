@@ -1,0 +1,33 @@
+[Unit]
+Description=tokenry socket for the %i instance
+Documentation=file:/usr/share/doc/tokenry/README.md
+
+[Socket]
+# One socket, carrying both routes. What separates checking a token from
+# minting one is nginx's location matching plus the service's own refusal of a
+# request that names no user -- see nginx.conf.example, where the issuing
+# location overwrites X-Tokenry-User with the certificate's CN.
+#
+# Under /run: a tmpfs, cleared at boot, which is where a socket belongs.
+# systemd creates the parent directory itself, at DirectoryMode below.
+ListenStream=/run/tokenry/%i.sock
+DirectoryMode=0755
+
+# root owns it and only the proxy's group may connect. http is the user Arch's
+# nginx runs as; a deployment whose proxy is something else overrides this with
+# a drop-in rather than editing the unit. The group has to exist or the socket
+# will not bind, which is a loud failure rather than a world-connectable one.
+#
+# The group is also the whole of the authorization for issuing: anything in it
+# can connect here and POST /tokens with a user of its choosing, certificate or
+# no certificate. Do not put a protected upstream in it.
+SocketUser=root
+SocketGroup=http
+SocketMode=0660
+
+# /run survives a restart of this unit, so the stale socket would otherwise sit
+# there between a stop and the next start.
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

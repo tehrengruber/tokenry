@@ -1,0 +1,124 @@
+# tokenry in front of a service that has no authentication of its own. The one
+# line to change is the proxy_pass target in `location /`, whatever service sits
+# behind it; the instance is called `docs` throughout.
+#
+# Two routes, one socket -- the `upstream tokenry` block below is a unix
+# socket, so both proxy_pass lines go there and the path is written once:
+#
+#   location /          auth_request -> GET /verify    the client's 3 headers
+#   location = /tokens  proxy_pass   -> POST /tokens   a client certificate
+#
+# The client sends X-Tokenry-User, X-Tokenry-AppId and X-Tokenry-Token on every
+# request, and the answer to the subrequest is a bare 200 or 401 -- nothing
+# comes back to put on the upstream request, because nginx is already carrying
+# what the service checked.
+#
+# Listing and revoking are not reachable over the socket at all: `cat` the
+# token file to list; to revoke, delete a line under a user's section and
+# restart the instance, which is what re-reads the file.
+#
+# WHY THE ISSUING LOCATION MUST OVERWRITE X-Tokenry-User.
+# On a verify, X-Tokenry-User is the client's own claim and that is correct:
+# the token is looked up under exactly the user and app id the client named, so
+# naming someone else's user only fails to match. The token is what proves the
+# claim.
+#
+# On an issue there is no token to prove anything -- the certificate is the
+# whole of the authorization -- so the client must not be the one who says who
+# the token is for. That is what this line in the issuing location does:
+#
+#     proxy_set_header X-Tokenry-User $client_user;
+#
+# It overwrites whatever the client sent with the CN this server verified.
+# nginx forwards a client's own request headers upstream unless told otherwise,
+# so without that line the certificate is checked and then ignored: the client
+# names any user it likes and walks away with a token for them. Anyone who can
+# reach this location would mint tokens for anyone. The service refusing an
+# issue that carries no user is the other half of the pair, and neither half is
+# sufficient alone.
+#
+# Note the shape of the rule: one location overwrites that one header. What
+# reaches the gate is otherwise the client's own three headers, untouched,
+# which is what the verify path needs.
+
+# The user, out of the client certificate's CN. Empty when no certificate was
+# presented or it did not verify, which the service treats as no user at all.
+map $ssl_client_s_dn $client_user {
+    default "";
+    ~CN=(?<cn>[^,]+) $cn;
+}
+
+upstream tokenry {
+    server unix:/run/tokenry/docs.sock;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name docs.example.org;
+
+    ssl_certificate     /etc/nginx/docs.crt;
+    ssl_certificate_key /etc/nginx/docs.key;
+
+    # A certificate per person, from the internal CA. `optional` and not `on`,
+    # because verification cannot differ per location and an api client on the
+    # verify path has only its token; /tokens checks $ssl_client_verify itself.
+    ssl_client_certificate /etc/nginx/docs-clients-ca.crt;
+    ssl_verify_client      optional;
+    # Revoking a certificate stops further issuing. Tokens already issued are a
+    # line in the token file.
+    ssl_crl /etc/nginx/docs-clients.crl;
+
+    # ---- the gate ----------------------------------------------------------
+    location = /tokenry/verify {
+        internal;
+        proxy_pass http://tokenry/verify;
+        # The subrequest carries the client's own three headers, which is the
+        # point. No body, and no cache: a cached pass would outlive a
+        # revocation.
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+    }
+
+    # ---- the protected service ---------------------------------------------
+    location / {
+        auth_request /tokenry/verify;
+
+        # The user and the app id are what the upstream is meant to learn.
+        # Set from the request's own values, which collapses a client's
+        # duplicates into the one header the gate checked -- the service
+        # refuses a request carrying two of them, so this is the second half of
+        # that pair.
+        proxy_set_header X-Tokenry-User $http_x_tokenry_user;
+        proxy_set_header X-Tokenry-AppId $http_x_tokenry_appid;
+        # The token is not: the upstream has no use for it, and request headers
+        # end up in logs. The subrequest is proxied by the verify location
+        # above, not by this one, so the gate still sees the token.
+        proxy_set_header X-Tokenry-Token "";
+
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # Streamable HTTP: no buffering, and a long read timeout.
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_read_timeout 86400;
+    }
+
+    # ---- issuing -----------------------------------------------------------
+    # The one location that overwrites X-Tokenry-User -- see the top of this
+    # file. The app id is a header here too, and the request has no body.
+    #
+    #   curl --cert me.pem -X POST -H 'X-Tokenry-AppId: laptop' \
+    #        https://docs.example.org/tokens
+    #
+    # The 201's body is the token, on one line, and that is the only time it
+    # exists outside the client that will carry it.
+    location = /tokens {
+        if ($ssl_client_verify != SUCCESS) { return 403; }
+        proxy_set_header X-Tokenry-User $client_user;
+        proxy_pass http://tokenry/tokens;
+    }
+}
