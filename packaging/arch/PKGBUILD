@@ -17,7 +17,7 @@
 # here does: the only thing the service owns is its own StateDirectory, which
 # systemd chowns to whatever uid it allocated, per instance.
 pkgname=tokenry
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="An nginx auth_request backend that checks tokens, and the endpoint that issues them"
 # A compiled binary, so not any.

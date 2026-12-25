@@ -384,18 +384,10 @@ fn issue(config: &Config, tokens: &mut Ini, user: Option<&str>, appid: Option<&s
         return Err(refused(400, &why));
     }
 
-    // Per user, not globally: alice/app and bob/app are two sections. An app id
-    // occurs once in a section by construction, so this is the whole of the
-    // check.
-    if tokens.get(user, appid).is_some() {
-        return Err(refused(
-            409,
-            "that app id is already taken for this user; delete its line first",
-        ));
-    }
+    // Replaces the grant: the old token stops verifying without a restart.
     let token = mint(&config.token_prefix).map_err(fault)?;
     let digest = digest(&token);
-    // The whole file, from what is held plus the new grant. Written before it
+    // The whole file, from what is held with this grant set. Written before it
     // counts: a failed write leaves what is held matching what is on disk, and
     // the client sees the 500 and asks again. A hand edit made meanwhile is
     // lost here, since the file is written from memory.
@@ -629,10 +621,31 @@ mod tests {
     }
 
     #[test]
-    fn an_appid_is_taken_once_per_user() {
+    fn issuing_again_replaces_the_token() {
         let mut instance = Instance::new("taken");
-        issued(instance.issue(Some("alice"), Some("app")));
-        assert_eq!(status(instance.issue(Some("alice"), Some("app"))), 409);
+        let first = issued(instance.issue(Some("alice"), Some("app")));
+        let second = issued(instance.issue(Some("alice"), Some("app")));
+        assert_ne!(first, second, "the same token came back");
+
+        assert_eq!(
+            status(instance.verify(Some("alice"), Some("app"), Some(&second))),
+            200
+        );
+        assert_eq!(
+            status(instance.verify(Some("alice"), Some("app"), Some(&first))),
+            401,
+            "the replaced token still verifies"
+        );
+        instance.restart();
+        assert_eq!(
+            status(instance.verify(Some("alice"), Some("app"), Some(&first))),
+            401
+        );
+        assert_eq!(
+            status(instance.verify(Some("alice"), Some("app"), Some(&second))),
+            200
+        );
+
         // Another person may use the same app id.
         issued(instance.issue(Some("bob"), Some("app")));
     }

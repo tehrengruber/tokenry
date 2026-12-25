@@ -59,6 +59,9 @@ phone.2=8-sMVfSzgzNtdJWIJLFgYSLJCeuHEA6GGRj6wdbD4DQ
 ci=ST39cD_ZAdn5fHCQbqTGIU_zkO1FTyH3xodeFpo2pAY
 ```
 
+Issuing again for the same user and app id replaces that line, which is how a
+token is rotated: the previous one stops verifying at once, no restart needed.
+
 The value is the token's SHA-256 as unpadded base64url. The section is
 `X-Tokenry-User` and the key is `X-Tokenry-AppId`, so verification is a lookup
 and an app id is unique per user by construction. The three header names are
@@ -69,7 +72,7 @@ fixed, not configurable, and nothing is sent back.
 | | | |
 |---|---|---|
 | `GET /verify` | `X-Tokenry-User`, `X-Tokenry-AppId`, `X-Tokenry-Token` | `200`, empty, else `401` |
-| `POST /tokens` | `X-Tokenry-User`, `X-Tokenry-AppId` | `201`, body is the token, else `403`/`400`/`409` |
+| `POST /tokens` | `X-Tokenry-User`, `X-Tokenry-AppId` | `201`, body is the token, else `403`/`400` |
 
 Neither route reads a request body, and **a request may carry each of the three
 headers only once** -- two copies would let this service check one value while

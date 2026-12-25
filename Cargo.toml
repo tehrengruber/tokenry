@@ -1,6 +1,6 @@
 [package]
 name = "tokenry"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "A forward-auth backend that checks tokens, and the endpoint that issues them"
 license = "MIT"
